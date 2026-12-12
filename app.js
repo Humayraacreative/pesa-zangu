@@ -1,4 +1,5 @@
-const APP_VERSION = "v3";   // badilisha pamoja na CACHE ya sw.js
+const APP_VERSION = "v4";   // badilisha pamoja na CACHE ya sw.js
+
 // ===== 1. DATA =====
 const CATS = {
   out: ["Chakula","Usafiri","Kodi na nyumba","Umeme na maji","Simu na intaneti",
@@ -10,6 +11,8 @@ const MONTHS = ["Januari","Februari","Machi","Aprili","Mei","Juni",
 const SHORT = MONTHS.map(m => m.slice(0, 3));
 const PALETTE = ["#0B7A75","#C2255C","#D9822B","#3B6FD9","#7A4FD1","#2E9E5B",
                  "#C9A227","#D1493F","#5B8DA8","#14B8A6","#8A8F98"];
+const EXTRA_COLORS = ["#E76F51","#2A9D8F","#8D5A97","#F4A261","#457B9D","#B5838D"];
+const BACKUP_DAYS = 7;          // kumbusho la nakala baada ya siku ngapi
 
 let tx       = JSON.parse(localStorage.getItem("tx") || "[]");
 let budget   = JSON.parse(localStorage.getItem("budget") || "{}");
@@ -21,6 +24,10 @@ let ym = cycleOf(today());      // mzunguko unaoonekana, mf. "2026-10"
 let charts = [];
 let rng = "leo";                // kipindi kilichochaguliwa kwenye Uchambuzi
 let A = null;                   // matokeo ya uchambuzi wa sasa
+let editId = null;              // rekodi inayohaririwa (null = hakuna)
+let editFrom = "ongeza";        // ukurasa wa kurudi baada ya kuhariri
+let catType = "out";            // aina zinazoonekana kwenye "Aina zangu"
+let catMsg = "";                // ujumbe baada ya kuongeza aina
 
 function save(){
   localStorage.setItem("tx", JSON.stringify(tx));
@@ -55,6 +62,42 @@ function shiftMonth(s, k){
 function css(name){
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
+function daysBetween(a, b){      // idadi ya siku kati ya tarehe mbili (a hadi b)
+  const [y1, m1, d1] = a.split("-").map(Number);
+  const [y2, m2, d2] = b.split("-").map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+}
+
+// ===== AINA (ZA KAWAIDA NA ZAKO MWENYEWE) =====
+// aina zinazoonekana kwenye fomu: za kawaida + zako, "Mengine" ikiwa ya mwisho
+function catsFor(t){
+  const base = CATS[t].filter(c => c !== "Mengine");
+  const extra = (settings.cats && settings.cats[t]) || [];
+  return [...base, ...extra, "Mengine"];
+}
+// aina zote zinazotumika, pamoja na zilizoondolewa lakini zenye rekodi
+function allCats(t){
+  const list = catsFor(t);
+  tx.forEach(x => { if (x.type === t && !list.includes(x.cat)) list.push(x.cat); });
+  return list;
+}
+function catColor(c){
+  const i = CATS.out.indexOf(c);
+  if (i >= 0) return PALETTE[i];
+  const extra = (settings.cats && settings.cats.out) || [];
+  const j = extra.indexOf(c);
+  return j >= 0 ? EXTRA_COLORS[j % EXTRA_COLORS.length] : "#8A8F98";
+}
+function mergeCats(a, b){
+  const res = { out: [], in: [] };
+  ["out", "in"].forEach(k => {
+    const seen = new Set();
+    [...((a && a[k]) || []), ...((b && b[k]) || [])].forEach(c => {
+      if (typeof c === "string" && c.trim() && !seen.has(c)){ seen.add(c); res[k].push(c); }
+    });
+  });
+  return res;
+}
 
 // ===== 3. MZUNGUKO WA MSHAHARA =====
 // Tarehe yoyote ni ya mzunguko upi? Mzunguko unaitwa kwa mwezi unaoanzia.
@@ -87,7 +130,8 @@ function monthList(s){ return tx.filter(t => cycleOf(t.date) === s); }
 function itemHtml(t){
   return `<div class="item">
     <div><b>${esc(t.cat)}</b>
-      <small>${esc(t.note)} ${t.date}</small>
+      <small>${esc(t.note || "")} ${t.date}</small>
+      <button class="del" data-edit="${t.id}">Hariri</button>
       <button class="del" data-del="${t.id}">Futa</button></div>
     <div class="amt ${t.type}">${t.type === "in" ? "+" : "−"}${fmt(t.amt)}</div>
   </div>`;
@@ -121,8 +165,8 @@ function dashView(){
   const spent = {};
   list.filter(t => t.type === "out")
       .forEach(t => { spent[t.cat] = (spent[t.cat] || 0) + t.amt; });
-  const keys = CATS.out.filter(c => spent[c] > 0 || budget[c] > 0)
-                       .sort((a, b) => (spent[b] || 0) - (spent[a] || 0));
+  const keys = allCats("out").filter(c => spent[c] > 0 || budget[c] > 0)
+                             .sort((a, b) => (spent[b] || 0) - (spent[a] || 0));
 
   // sentensi za maelezo
   const lines = [];
@@ -203,9 +247,9 @@ function drawCharts(){
   if (c2){
     const spent = {};
     outs.forEach(t => { spent[t.cat] = (spent[t.cat] || 0) + t.amt; });
-    const names = CATS.out.filter(c => spent[c] > 0);
+    const names = allCats("out").filter(c => spent[c] > 0);
     const data = names.map(c => spent[c]);
-    const colors = names.map(c => PALETTE[CATS.out.indexOf(c)]);
+    const colors = names.map(c => catColor(c));
     const left = income - outTotal;
     if (left > 0){ names.push("Kilichobaki"); data.push(left); colors.push("#A5D6A7"); }
     charts.push(new Chart(c2, {
@@ -234,26 +278,30 @@ function drawCharts(){
 }
 
 function ongezaView(){
+  const er = editId ? tx.find(x => x.id === editId) : null;
+  if (editId && !er) editId = null;            // rekodi haipo tena
+  if (er) type = er.type;
   const td = tx.filter(t => t.date === today());
-  return `<div class="head"><h1>Ongeza rekodi</h1></div><div class="card">
+  return `<div class="head"><h1>${er ? "Hariri rekodi" : "Ongeza rekodi"}</h1></div><div class="card">
     <div class="seg">
       <button id="tOut" data-type="out">Matumizi</button>
       <button id="tIn" data-type="in">Mapato</button>
     </div>
     <label>Kiasi (TSh)</label>
-    <input id="fa" type="number" inputmode="numeric" placeholder="mf. 5000">
+    <input id="fa" type="number" inputmode="numeric" placeholder="mf. 5000" value="${er ? er.amt : ""}">
     <label>Aina</label><select id="fc"></select>
     <label>Maelezo (si lazima)</label>
-    <input id="fn" type="text" placeholder="mf. nauli ya daladala">
-    <label>Tarehe</label><input id="fd" type="date" value="${today()}">
+    <input id="fn" type="text" placeholder="mf. nauli ya daladala" value="${er ? esc(er.note || "") : ""}">
+    <label>Tarehe</label><input id="fd" type="date" value="${er ? er.date : today()}">
     <p id="err" class="out"></p>
-    <button class="main-btn" id="save">Hifadhi</button>
-    <p class="ok">${flash}</p></div>
-    <div class="card">
+    <button class="main-btn" id="save">${er ? "Hifadhi mabadiliko" : "Hifadhi"}</button>
+    ${er ? `<button class="del" id="cancelEdit">Ghairi</button>` : ""}
+    <p class="ok">${flash}</p></div>` +
+    (er ? "" : `<div class="card">
       <div class="row"><b>Rekodi za leo</b>
         <span class="out">Umetumia leo: ${fmt(total(td, "out"))}</span></div>` +
     (td.length ? byNewest(td).map(itemHtml).join("")
-               : `<p class="sub">Bado hujaandika kitu leo.</p>`) + `</div>`;
+               : `<p class="sub">Bado hujaandika kitu leo.</p>`) + `</div>`);
 }
 
 function bajetiView(){
@@ -266,8 +314,8 @@ function bajetiView(){
       <p class="sub">Mzunguko wako unaanzia siku hii. Ukipokea tarehe 28, mzunguko ni 28 hadi 27 ya mwezi unaofuata. Weka 1 kwa mwezi wa kawaida.</p></div>
     <div class="card insight" id="planInfo"></div>
     <div class="card"><b>Panga matumizi kwa kila aina (kwa mwezi)</b>` +
-    CATS.out.map(c => `<label>${c}</label>
-      <input type="number" inputmode="numeric" data-b="${c}" value="${budget[c] || ""}">`).join("") +
+    catsFor("out").map(c => `<label>${esc(c)}</label>
+      <input type="number" inputmode="numeric" data-b="${esc(c)}" value="${budget[c] || ""}">`).join("") +
     `<button class="main-btn" id="saveBudget">Hifadhi bajeti</button></div>`;
 }
 
@@ -290,11 +338,12 @@ function rekodiView(){
 
 function nakalaView(){
   const hasPin = !!getPin();
+  const mine = (settings.cats && settings.cats[catType]) || [];
   return `<div class="head"><h1>Mipangilio</h1></div>
     <div class="card">
       <b>Nakala (backup)</b>
       <p>Rekodi zako ziko ndani ya simu hii. Tuma nakala kwa WhatsApp, Gmail au Google Drive yako mara kwa mara.</p>
-      <p class="sub">Rekodi zilizopo: ${tx.length}</p>
+      <p class="sub">Rekodi zilizopo: ${tx.length} · ${settings.lastBackup ? "Nakala ya mwisho: " + settings.lastBackup : "Hujawahi kutuma nakala"}</p>
       <button class="main-btn" id="shareJson">Tuma nakala (WhatsApp, Gmail, Drive)</button>
       <button class="main-btn" id="shareCsv">Tuma ripoti ya Excel (CSV)</button>
       <button class="del" id="export">Pakua nakala kwenye simu</button>
@@ -303,6 +352,21 @@ function nakalaView(){
     <div class="card"><b>Rudisha nakala</b>
       <p class="sub">Chagua faili la nakala (.json au .txt). Rekodi zitaunganishwa na zilizopo, hazitafutwa. Faili la CSV ni la kusoma tu na haliwezi kurudishwa.</p>
       <input type="file" id="import" accept=".json,.txt,application/json,text/plain">
+    </div>
+    <div class="card"><b>Aina zangu</b>
+      <p class="sub">Ongeza aina zako mwenyewe, mfano "Sadaka". Zitaonekana kwenye fomu ya Ongeza, na kwenye Bajeti kwa matumizi.</p>
+      <div class="seg">
+        <button data-ctype="out" class="${catType === "out" ? "on" : ""}">Matumizi</button>
+        <button data-ctype="in" id="ctIn" class="${catType === "in" ? "on" : ""}">Mapato</button>
+      </div>
+      <input id="newCat" type="text" maxlength="24" placeholder="mf. Sadaka" style="margin-top:10px">
+      <p id="catErr" class="out"></p>
+      <button class="main-btn" id="addCat">Ongeza aina</button>
+      <p class="ok">${esc(catMsg)}</p>
+      ${mine.length
+        ? mine.map(c => `<div class="item"><span>${esc(c)}</span>
+            <button class="del" data-rmcat="${esc(c)}">Ondoa</button></div>`).join("")
+        : `<p class="sub">Bado hujaongeza aina yako mwenyewe.</p>`}
     </div>
     <div class="card"><b>PIN ya kufungua app</b>
       <p class="sub">${hasPin ? "PIN imewekwa. App inajifunga ukiiacha nyuma kwa dakika 1." : "Bado hujaweka PIN."}</p>
@@ -370,7 +434,7 @@ function analyse(r){
   const byCat = l => { const o = {}; l.forEach(t => { o[t.cat] = (o[t.cat] || 0) + t.amt; }); return o; };
   const catCur = byCat(cur), catPrev = byCat(prv);
   return { p, cur, outs, tot:sumAmt(cur), prevTot:sumAmt(prv), catCur, catPrev,
-           names:CATS.out.filter(c => (catCur[c] || 0) > 0 || (catPrev[c] || 0) > 0) };
+           names:allCats("out").filter(c => (catCur[c] || 0) > 0 || (catPrev[c] || 0) > 0) };
 }
 
 function uchambuziView(){
@@ -396,7 +460,7 @@ function uchambuziView(){
         : `<b class="${pc > 0 ? "out" : "in"}">${Math.abs(pc)}% ${pc > 0 ? "zaidi" : "pungufu"}</b> kuliko`;
       lines.push(`Umetumia <b>${fmt(tot)}</b> ${p.name}. Ni ${how} ${p.pname} (${fmt(prevTot)}).`);
       let best = null;
-      CATS.out.forEach(c => {
+      allCats("out").forEach(c => {
         const d = (catCur[c] || 0) - (catPrev[c] || 0);
         if (d !== 0 && (!best || Math.abs(d) > Math.abs(best.d))) best = { c, d };
       });
@@ -482,7 +546,7 @@ function drawAnalysisCharts(){
   }
 }
 
-// ===== 6. TAHADHARI ZA KILA WIKI =====
+// ===== 6. TAHADHARI NA KUMBUSHO =====
 function alertsHtml(){
   const msgs = [];                       // kila kimoja: [rangi, maandishi]
   const t = today();
@@ -504,7 +568,7 @@ function alertsHtml(){
   }
 
   // 2. Mwendo wa matumizi dhidi ya bajeti ya jumla
-  const planned = CATS.out.reduce((s, c) => s + (budget[c] || 0), 0);
+  const planned = Object.values(budget).reduce((s, v) => s + v, 0);
   const cur = cycleOf(t), all = cycleDays(cur);
   const elapsed = all.filter(d => d <= t).length;
   const list = monthList(cur).filter(x => x.type === "out");
@@ -520,7 +584,7 @@ function alertsHtml(){
   // 3. Aina zilizokaribia au kuvuka kikomo
   const by = {};
   list.forEach(x => { by[x.cat] = (by[x.cat] || 0) + x.amt; });
-  CATS.out.forEach(c => {
+  allCats("out").forEach(c => {
     const lim = budget[c] || 0;
     if (!lim || !by[c]) return;
     const pc = by[c] / lim * 100;
@@ -528,7 +592,23 @@ function alertsHtml(){
     else if (pc >= 80) msgs.push(["warn", `<b>${esc(c)}</b>: umetumia ${Math.round(pc)}% ya bajeti (baki ${fmt(lim - by[c])}).`]);
   });
 
-  // 4. Ripoti ya wiki iliyopita (mara moja kwa wiki)
+  // 4. Kumbusho la nakala (backup)
+  let backup = "";
+  if (tx.length >= 3 && settings.backupSnooze !== t){
+    const last = settings.lastBackup;
+    const age = last ? daysBetween(last, t) : null;
+    if (age === null || age >= BACKUP_DAYS){
+      const msg = age === null
+        ? `Bado hujawahi kutuma nakala. Rekodi zako ${tx.length} ziko kwenye simu hii tu.`
+        : `Hujatuma nakala kwa siku ${age}. Rekodi zako ${tx.length} ziko kwenye simu hii tu.`;
+      backup = `<div class="card alert warn" id="backupCard"><b>Kumbusho la nakala</b>
+        <p>${msg}</p>
+        <button class="main-btn" data-act="backupNow">Tuma nakala sasa</button>
+        <button class="del" data-act="snooze">Nikumbushe kesho</button></div>`;
+    }
+  }
+
+  // 5. Ripoti ya wiki iliyopita (mara moja kwa wiki)
   let report = "";
   if (settings.reportSeen !== ws){
     const lw = dayRange(addDays(ws, -7), 7);
@@ -546,7 +626,7 @@ function alertsHtml(){
         <button class="main-btn" data-act="seen">Nimeelewa</button></div>`;
     }
   }
-  return report + msgs.slice(0, 5).map(([k, h]) => `<div class="card alert ${k}">${h}</div>`).join("");
+  return backup + report + msgs.slice(0, 5).map(([k, h]) => `<div class="card alert ${k}">${h}</div>`).join("");
 }
 
 // ===== PIN YA KUFUNGUA APP =====
@@ -638,12 +718,9 @@ function lockScreen(mode, onDone){
 }
 
 function pinOffer(){
-  // 1. Tengeneza kisanduku kipya kinachofunika ukurasa
   const box = document.createElement("div");
   box.id = "lock";
   box.className = "lock";
-
-  // 2. Weka maandishi na vitufe viwili ndani yake
   box.innerHTML = `<div class="lockbox">
     <h1>Karibu Pesa Zangu</h1>
     <p>Unataka kulinda rekodi zako kwa PIN? Utaiingiza kila unapofungua app.
@@ -651,13 +728,9 @@ function pinOffer(){
     <button class="main-btn" id="offYes">Weka PIN sasa</button>
     <button class="del" id="offNo">Baadaye</button>
   </div>`;
-  document.body.appendChild(box);   // 3. Kionyeshe kwenye skrini
-
-  // 4. Andika kwamba tumeshauliza, ili tusimuulize tena kila siku
-  settings.pinAsked = true;
+  document.body.appendChild(box);
+  settings.pinAsked = true;       // usiulize tena
   save();
-
-  // 5. Vitufe: "Weka PIN sasa" fungua skrini ya kuweka PIN, "Baadaye" funga kisanduku
   document.getElementById("offYes").onclick = () => lockScreen("set", render);
   document.getElementById("offNo").onclick = () => box.remove();
 }
@@ -677,9 +750,10 @@ function render(){
     b.classList.toggle("on", b.dataset.v === view));
   const views = { dash:dashView, uchambuzi:uchambuziView, ongeza:ongezaView,
                   bajeti:bajetiView, rekodi:rekodiView, nakala:nakalaView };
-  const showAlerts = (view === "dash" || view === "ongeza");
+  const showAlerts = (view === "dash" || (view === "ongeza" && !editId));
   document.getElementById("app").innerHTML = (showAlerts ? alertsHtml() : "") + views[view]();
   flash = "";
+  catMsg = "";
   if (view === "ongeza") setType(type);
   if (view === "bajeti") planInfo();
   if (view === "dash") drawCharts();
@@ -691,8 +765,12 @@ function setType(t){
   type = t;
   document.getElementById("tOut").classList.toggle("on", t === "out");
   document.getElementById("tIn").classList.toggle("on", t === "in");
-  document.getElementById("fc").innerHTML =
-    CATS[t].map(c => `<option>${c}</option>`).join("");
+  const er = editId ? tx.find(x => x.id === editId) : null;
+  let list = catsFor(t);
+  if (er && er.type === t && !list.includes(er.cat)) list = [...list, er.cat];
+  const sel = document.getElementById("fc");
+  sel.innerHTML = list.map(c => `<option>${esc(c)}</option>`).join("");
+  if (er && er.type === t) sel.value = er.cat;
 }
 
 function saveTx(){
@@ -701,17 +779,67 @@ function saveTx(){
   const err = document.getElementById("err");
   if (!(amt > 0)){ err.textContent = "Weka kiasi kikubwa kuliko sifuri."; return; }
   if (!date){ err.textContent = "Chagua tarehe."; return; }
-  tx.push({ id: Date.now(), type, amt,
-            cat: document.getElementById("fc").value,
-            note: document.getElementById("fn").value.trim(), date });
+  const cat = document.getElementById("fc").value;
+  const note = document.getElementById("fn").value.trim();
+
+  if (editId){                                   // kuhariri rekodi iliyopo
+    const r = tx.find(x => x.id === editId);
+    if (r){ r.type = type; r.amt = amt; r.cat = cat; r.note = note; r.date = date; }
+    editId = null;
+    save();
+    ym = cycleOf(date);
+    flash = "Mabadiliko yamehifadhiwa ✓";
+    view = editFrom;
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
+
+  tx.push({ id: Date.now(), type, amt, cat, note, date });
   save();
   ym = cycleOf(date);
   flash = "Imehifadhiwa ✓";
   render();                        // tunabaki kwenye ukurasa wa Ongeza
 }
 
+// ===== AINA ZANGU =====
+function addCat(){
+  const inp = document.getElementById("newCat");
+  const err = document.getElementById("catErr");
+  const name = inp.value.trim().replace(/\s+/g, " ");
+  if (name.length < 2){ err.textContent = "Andika jina la aina (herufi 2 au zaidi)."; return; }
+  if (catsFor(catType).some(c => c.toLowerCase() === name.toLowerCase())){
+    err.textContent = "Aina hii tayari ipo."; return;
+  }
+  settings.cats = settings.cats || { out: [], in: [] };
+  settings.cats[catType] = settings.cats[catType] || [];
+  if (settings.cats[catType].length >= 20){ err.textContent = "Umefikia kikomo cha aina 20."; return; }
+  settings.cats[catType].push(name);
+  save();
+  catMsg = "Imeongezwa: " + name + " ✓";
+  render();
+}
+
+function removeCat(name){
+  const used = tx.filter(x => x.type === catType && x.cat === name).length;
+  const msg = used
+    ? `Aina "${name}" ina rekodi ${used}. Rekodi hizo zitabaki na jina hili, lakini aina haitaonekana kwenye orodha ya kuchagua. Endelea?`
+    : `Ondoa aina "${name}"?`;
+  if (!confirm(msg)) return;
+  if (settings.cats && settings.cats[catType])
+    settings.cats[catType] = settings.cats[catType].filter(c => c !== name);
+  if (catType === "out") delete budget[name];
+  save();
+  render();
+}
+
 // ===== NAKALA NA KUTUMA =====
 function backupText(){ return JSON.stringify({ tx, budget, settings }, null, 2); }
+
+function markBackup(){
+  settings.lastBackup = today();
+  save();
+}
 
 function downloadFile(name, text, mime){
   const blob = new Blob([text], { type: mime });
@@ -724,6 +852,7 @@ function downloadFile(name, text, mime){
 
 function exportData(){
   downloadFile("pesa-zangu-" + today() + ".json", backupText(), "application/json");
+  markBackup();
 }
 
 function csvCell(v){
@@ -740,6 +869,7 @@ function makeCsv(){
 }
 
 // kind: "json" (nakala ya kurudisha) au "csv" (ripoti ya Excel)
+// inarudisha true kama nakala imetumwa au kupakuliwa, false kama mtumiaji ameghairi
 async function shareBackup(kind){
   const csv = kind === "csv";
   const text = csv ? makeCsv() : backupText();
@@ -753,20 +883,23 @@ async function shareBackup(kind){
     if (navigator.canShare && navigator.canShare({ files: [f] })){
       try {
         await navigator.share({ files: [f], title: "Pesa Zangu" });
-        return;
+        if (!csv) markBackup();
+        return true;
       } catch (e){
-        if (e.name === "AbortError") return;      // mtumiaji ameghairi
+        if (e.name === "AbortError") return false;      // mtumiaji ameghairi
       }
     }
   }
   // simu au browser haiwezi kushiriki faili: pakua badala yake
   downloadFile(name, text, mime);
+  if (!csv) markBackup();
   alert("Simu hii haiwezi kutuma faili moja kwa moja, kwa hiyo faili limepakuliwa. Litume kwa mkono kutoka folda ya Downloads.");
+  return true;
 }
 
 // vitufe vya tabs (Dashibodi, Uchambuzi, Ongeza, Bajeti, Rekodi, Mipangilio)
 document.querySelectorAll(".side nav button").forEach(b => {
-  b.onclick = () => { view = b.dataset.v; render(); window.scrollTo(0, 0); };
+  b.onclick = () => { editId = null; view = b.dataset.v; render(); window.scrollTo(0, 0); };
 });
 
 document.getElementById("app").addEventListener("click", e => {
@@ -777,6 +910,36 @@ document.getElementById("app").addEventListener("click", e => {
     settings.reportSeen = weekStart(today());
     save(); render(); return;
   }
+  if (b.dataset.act === "backupNow"){
+    shareBackup("json").then(ok => {
+      if (ok){ const c = document.getElementById("backupCard"); if (c) c.remove(); }
+    });
+    return;
+  }
+  if (b.dataset.act === "snooze"){
+    settings.backupSnooze = today();
+    save();
+    const c = document.getElementById("backupCard");
+    if (c) c.remove();
+    return;
+  }
+  if (b.dataset.edit){
+    editId = Number(b.dataset.edit);
+    editFrom = view;
+    view = "ongeza";
+    render();
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (b.id === "cancelEdit"){
+    editId = null;
+    view = editFrom;
+    render();
+    return;
+  }
+  if (b.dataset.ctype){ catType = b.dataset.ctype; render(); return; }
+  if (b.dataset.rmcat !== undefined){ removeCat(b.dataset.rmcat); return; }
+
   if (b.dataset.m){
     ym = shiftMonth(ym, Number(b.dataset.m));
     render();
@@ -789,6 +952,8 @@ document.getElementById("app").addEventListener("click", e => {
     setType(b.dataset.type);
   } else if (b.id === "save"){
     saveTx();
+  } else if (b.id === "addCat"){
+    addCat();
   } else if (b.id === "saveBudget"){
     document.querySelectorAll("[data-b]").forEach(inp => {
       const v = parseFloat(inp.value);
@@ -799,7 +964,7 @@ document.getElementById("app").addEventListener("click", e => {
     settings.payday = (p >= 1 && p <= 28) ? p : 1;
     ym = cycleOf(today());
     save(); view = "dash"; render();
-   } else if (b.id === "export"){
+  } else if (b.id === "export"){
     exportData();
   } else if (b.id === "shareJson"){
     shareBackup("json");
@@ -830,10 +995,12 @@ document.getElementById("app").addEventListener("change", e => {
       const d = JSON.parse(r.result);
       const ids = new Set(tx.map(t => t.id));
       (d.tx || []).forEach(t => {
-        if (t && t.date && t.amt > 0 && !ids.has(t.id)) tx.push(t);
+        if (t && t.date && t.amt > 0 && (t.type === "in" || t.type === "out") && !ids.has(t.id)) tx.push(t);
       });
       Object.assign(budget, d.budget || {});
+      const mineCats = settings.cats;
       Object.assign(settings, d.settings || {});
+      settings.cats = mergeCats(mineCats, d.settings && d.settings.cats);
       ym = cycleOf(today());
       save(); view = "dash"; render();
       alert("Nakala imerudishwa.");
@@ -847,6 +1014,7 @@ document.getElementById("app").addEventListener("change", e => {
 render();
 if (getPin()) lockScreen("unlock");       // kuna PIN: omba PIN
 else if (!settings.pinAsked) pinOffer();  // hakuna PIN na hajawahi kuulizwa: mkaribishe
+
 // ===== SASISHA APP (Service Worker) =====
 let swReg = null;
 let refreshing = false;

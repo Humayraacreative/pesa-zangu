@@ -122,3 +122,6 @@ input,select{ width:100%; padding:12px; border-radius:10px; border:1px solid var
 .updatebar button{ border:0; border-radius:10px; padding:10px 14px; font:inherit;
                    font-weight:700; cursor:pointer; background:var(--accent); color:#10252A; }
 .updatebar .del{ background:none; color:var(--bg); font-weight:400; text-decoration:underline; }
+
+.item .del + .del{ margin-left:14px; }
+.seg #ctIn.on{ border-color:var(--in); color:var(--in); }
