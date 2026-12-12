@@ -1,4 +1,4 @@
-const APP_VERSION = "v2";   // badilisha pamoja na CACHE ya sw.js
+const APP_VERSION = "v3";   // badilisha pamoja na CACHE ya sw.js
 // ===== 1. DATA =====
 const CATS = {
   out: ["Chakula","Usafiri","Kodi na nyumba","Umeme na maji","Simu na intaneti",
@@ -763,6 +763,11 @@ async function shareBackup(kind){
   downloadFile(name, text, mime);
   alert("Simu hii haiwezi kutuma faili moja kwa moja, kwa hiyo faili limepakuliwa. Litume kwa mkono kutoka folda ya Downloads.");
 }
+
+// vitufe vya tabs (Dashibodi, Uchambuzi, Ongeza, Bajeti, Rekodi, Mipangilio)
+document.querySelectorAll(".side nav button").forEach(b => {
+  b.onclick = () => { view = b.dataset.v; render(); window.scrollTo(0, 0); };
+});
 
 document.getElementById("app").addEventListener("click", e => {
   const b = e.target.closest("button");

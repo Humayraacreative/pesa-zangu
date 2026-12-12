@@ -1,4 +1,4 @@
-const CACHE = "pesa-zangu-v2";   // BADILISHA nambari hii (v3, v4...) kila unapopakia toleo jipya
+const CACHE = "pesa-zangu-v3";   // BADILISHA nambari hii (v3, v4...) kila unapopakia toleo jipya
 const FILES = ["./", "index.html", "style.css", "app.js", "manifest.json",
   "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"];
 
