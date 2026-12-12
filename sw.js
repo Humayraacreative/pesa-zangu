@@ -1,4 +1,4 @@
-const CACHE = "pesa-zangu-v4";   // BADILISHA nambari hii (v3, v4...) kila unapopakia toleo jipya
+const CACHE = "pesa-zangu-v5";   // BADILISHA nambari hii (v3, v4...) kila unapopakia toleo jipya
 const FILES = ["./", "index.html", "style.css", "app.js", "manifest.json",
   "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"];
 
@@ -16,7 +16,7 @@ self.addEventListener("message", e => {
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith("pesa-zangu-") && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

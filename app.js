@@ -1,4 +1,4 @@
-const APP_VERSION = "v4";   // badilisha pamoja na CACHE ya sw.js
+const APP_VERSION = "v5";   // badilisha pamoja na CACHE ya sw.js
 
 // ===== 1. DATA =====
 const CATS = {
