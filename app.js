@@ -1,3 +1,4 @@
+const APP_VERSION = "v2";   // badilisha pamoja na CACHE ya sw.js
 // ===== 1. DATA =====
 const CATS = {
   out: ["Chakula","Usafiri","Kodi na nyumba","Umeme na maji","Simu na intaneti",
@@ -292,19 +293,23 @@ function nakalaView(){
   return `<div class="head"><h1>Mipangilio</h1></div>
     <div class="card">
       <b>Nakala (backup)</b>
-      <p>Rekodi zako ziko ndani ya simu hii. Pakua nakala mara kwa mara ili usizipoteze.</p>
+      <p>Rekodi zako ziko ndani ya simu hii. Tuma nakala kwa WhatsApp, Gmail au Google Drive yako mara kwa mara.</p>
       <p class="sub">Rekodi zilizopo: ${tx.length}</p>
-      <button class="main-btn" id="export">Pakua nakala</button>
+      <button class="main-btn" id="shareJson">Tuma nakala (WhatsApp, Gmail, Drive)</button>
+      <button class="main-btn" id="shareCsv">Tuma ripoti ya Excel (CSV)</button>
+      <button class="del" id="export">Pakua nakala kwenye simu</button>
+      <p class="sub">Nakala ina rekodi zako zote bila kufichwa. Itume kwako mwenyewe, usiitume kwenye kundi.</p>
     </div>
     <div class="card"><b>Rudisha nakala</b>
-      <p class="sub">Chagua faili ulilopakua awali. Rekodi zitaunganishwa na zilizopo, hazitafutwa.</p>
-      <input type="file" id="import" accept=".json,application/json">
+      <p class="sub">Chagua faili la nakala (.json au .txt). Rekodi zitaunganishwa na zilizopo, hazitafutwa. Faili la CSV ni la kusoma tu na haliwezi kurudishwa.</p>
+      <input type="file" id="import" accept=".json,.txt,application/json,text/plain">
     </div>
     <div class="card"><b>PIN ya kufungua app</b>
       <p class="sub">${hasPin ? "PIN imewekwa. App inajifunga ukiiacha nyuma kwa dakika 1." : "Bado hujaweka PIN."}</p>
       <button class="main-btn" id="setPin">${hasPin ? "Badilisha PIN" : "Weka PIN"}</button>
       ${hasPin ? `<button class="del" id="removePin">Ondoa PIN</button>` : ""}
-    </div>`;
+    </div>
+    <p class="sub">Toleo la app: ${APP_VERSION}</p>`;
 }
 
 // ===== 5. UCHAMBUZI WA MATUMIZI =====
@@ -705,19 +710,59 @@ function saveTx(){
   render();                        // tunabaki kwenye ukurasa wa Ongeza
 }
 
-function exportData(){
-  const blob = new Blob([JSON.stringify({ tx, budget, settings }, null, 2)],
-                        { type: "application/json" });
+// ===== NAKALA NA KUTUMA =====
+function backupText(){ return JSON.stringify({ tx, budget, settings }, null, 2); }
+
+function downloadFile(name, text, mime){
+  const blob = new Blob([text], { type: mime });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "pesa-zangu-" + today() + ".json";
+  a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-document.querySelectorAll(".side nav button").forEach(b => {
-  b.onclick = () => { view = b.dataset.v; render(); window.scrollTo(0, 0); };
-});
+function exportData(){
+  downloadFile("pesa-zangu-" + today() + ".json", backupText(), "application/json");
+}
+
+function csvCell(v){
+  let s = String(v);
+  if (/^[=+\-@]/.test(s)) s = "'" + s;        // zuia fomula zisizotarajiwa kwenye Excel
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+
+function makeCsv(){
+  const rows = [["Tarehe", "Aina", "Kundi", "Kiasi", "Maelezo"]];
+  byNewest(tx).forEach(t =>
+    rows.push([t.date, t.type === "in" ? "Mapato" : "Matumizi", t.cat, t.amt, t.note || ""]));
+  return "\uFEFF" + rows.map(r => r.map(csvCell).join(",")).join("\n");
+}
+
+// kind: "json" (nakala ya kurudisha) au "csv" (ripoti ya Excel)
+async function shareBackup(kind){
+  const csv = kind === "csv";
+  const text = csv ? makeCsv() : backupText();
+  const name = "pesa-zangu-" + today() + (csv ? ".csv" : ".json");
+  const mime = csv ? "text/csv" : "application/json";
+
+  const files = [new File([text], name, { type: mime })];
+  if (!csv) files.push(new File([text], name.replace(".json", "-backup.txt"), { type: "text/plain" }));
+
+  for (const f of files){
+    if (navigator.canShare && navigator.canShare({ files: [f] })){
+      try {
+        await navigator.share({ files: [f], title: "Pesa Zangu" });
+        return;
+      } catch (e){
+        if (e.name === "AbortError") return;      // mtumiaji ameghairi
+      }
+    }
+  }
+  // simu au browser haiwezi kushiriki faili: pakua badala yake
+  downloadFile(name, text, mime);
+  alert("Simu hii haiwezi kutuma faili moja kwa moja, kwa hiyo faili limepakuliwa. Litume kwa mkono kutoka folda ya Downloads.");
+}
 
 document.getElementById("app").addEventListener("click", e => {
   const b = e.target.closest("button");
@@ -749,8 +794,12 @@ document.getElementById("app").addEventListener("click", e => {
     settings.payday = (p >= 1 && p <= 28) ? p : 1;
     ym = cycleOf(today());
     save(); view = "dash"; render();
-  } else if (b.id === "export"){
+   } else if (b.id === "export"){
     exportData();
+  } else if (b.id === "shareJson"){
+    shareBackup("json");
+  } else if (b.id === "shareCsv"){
+    shareBackup("csv");
   } else if (b.id === "setPin"){
     lockScreen("set", render);
   } else if (b.id === "removePin"){
@@ -793,4 +842,52 @@ document.getElementById("app").addEventListener("change", e => {
 render();
 if (getPin()) lockScreen("unlock");       // kuna PIN: omba PIN
 else if (!settings.pinAsked) pinOffer();  // hakuna PIN na hajawahi kuulizwa: mkaribishe
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+// ===== SASISHA APP (Service Worker) =====
+let swReg = null;
+let refreshing = false;
+
+function showUpdateBar(worker){
+  if (document.getElementById("updateBar")) return;
+  const bar = document.createElement("div");
+  bar.id = "updateBar";
+  bar.className = "updatebar";
+  bar.innerHTML = `<span>Toleo jipya la Pesa Zangu linapatikana.</span>
+    <button id="updateBtn">Update App</button>
+    <button id="updateLater" class="del">Baadaye</button>`;
+  document.body.appendChild(bar);
+  document.getElementById("updateBtn").onclick = () => {
+    const fa = document.getElementById("fa");
+    if (fa && fa.value && !confirm("Una kiasi ulichoandika ambacho hujahifadhi. Kusasisha kutakifuta. Endelea?")) return;
+    document.getElementById("updateBtn").textContent = "Inasasisha...";
+    worker.postMessage({ type: "SKIP_WAITING" });
+  };
+  document.getElementById("updateLater").onclick = () => bar.remove();
+}
+
+if ("serviceWorker" in navigator){
+  const hadController = !!navigator.serviceWorker.controller;   // si ufunguzi wa kwanza kabisa
+
+  navigator.serviceWorker.register("sw.js").then(reg => {
+    swReg = reg;
+    if (reg.waiting && navigator.serviceWorker.controller) showUpdateBar(reg.waiting);
+    reg.addEventListener("updatefound", () => {
+      const nw = reg.installing;
+      if (!nw) return;
+      nw.addEventListener("statechange", () => {
+        if (nw.state === "installed" && navigator.serviceWorker.controller) showUpdateBar(nw);
+      });
+    });
+  });
+
+  // toleo jipya likishaanza kutumika: pakia upya ukurasa mara moja
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || refreshing) return;
+    refreshing = true;
+    location.reload();
+  });
+
+  // angalia toleo jipya mtumiaji anaporudi kwenye app
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && swReg) swReg.update();
+  });
+}

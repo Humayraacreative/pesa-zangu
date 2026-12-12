@@ -113,3 +113,12 @@ input,select{ width:100%; padding:12px; border-radius:10px; border:1px solid var
        display:flex; align-items:center; justify-content:center; padding:20px; }
 .lockbox{ width:100%; max-width:340px; text-align:center; }
 .lockbox input{ text-align:center; font-size:22px; letter-spacing:6px; margin-top:10px; }
+
+.updatebar{ position:fixed; left:12px; right:12px; bottom:12px; z-index:90;
+            max-width:520px; margin:0 auto; background:var(--ink); color:var(--bg);
+            border-radius:14px; padding:12px 14px; display:flex; align-items:center;
+            gap:10px; flex-wrap:wrap; box-shadow:0 6px 24px rgba(0,0,0,.3); }
+.updatebar span{ flex:1 1 180px; }
+.updatebar button{ border:0; border-radius:10px; padding:10px 14px; font:inherit;
+                   font-weight:700; cursor:pointer; background:var(--accent); color:#10252A; }
+.updatebar .del{ background:none; color:var(--bg); font-weight:400; text-decoration:underline; }
